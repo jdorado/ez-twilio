@@ -57,10 +57,23 @@ export function ringInput(args, connection) {
   return {kind: 'ring', key: key(args.key), accountSid: connection.accountSid, from, to,
     seconds: integer(args.seconds === undefined ? RING_DEFAULT_SECONDS : args.seconds, 5, 60, 'ring seconds')};
 }
+// MMS: Twilio fetches each image from its public HTTPS URL when it accepts the message (at most 10, 5 MB in all).
+// The caller hosts it and keeps it reachable until the message is sent; the URL is part of the operation's payload.
+export const MEDIA_MAX = 10;
+export function media(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MEDIA_MAX) throw fail('INVALID_INPUT', `Attach 1..${MEDIA_MAX} media URLs`);
+  return value.map(item => {
+    let url;
+    try { url = typeof item === 'string' && item.length <= 1000 ? new URL(item) : null; } catch { url = null; }
+    if (!url || url.protocol !== 'https:' || url.username || url.password || url.href !== item) throw fail('INVALID_INPUT', 'Each media URL must be a public https URL without credentials');
+    return item;
+  });
+}
 export function sendInput(args, connection) {
   const to = phone(args.to), from = sender(connection, args.from);
   if (to === from) throw fail('INVALID_INPUT', 'The recipient must differ from the selected sender');
   if (typeof args.text !== 'string' || !args.text.trim() || [...args.text].length > 1600 || /[\u0000\ud800-\udfff]/u.test(args.text)) throw fail('INVALID_INPUT', 'SMS text must contain 1..1600 valid characters');
   return {key: key(args.key), accountSid: connection.accountSid, from, to, text: args.text,
+    ...(args.media === undefined ? {} : {media: media(args.media)}),
     ...(connection.messagingServiceSid ? {messagingServiceSid: connection.messagingServiceSid} : {})};
 }

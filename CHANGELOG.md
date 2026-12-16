@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-beta.1.rc.20 — unpublished candidate
+
+`send --media URL` attaches an image to a text (MMS): each public https URL (up to 10) goes to Twilio as a
+`MediaUrl`, which Twilio fetches when it accepts the message. The URLs are part of the operation's payload, so the
+same key with other media is `KEY_CONFLICT`; a send without media keeps the payload and digest it always had. The
+caller hosts the image and keeps it reachable until the message is sent. Inbound media is still retained as
+unsupported metadata.
+
 ## 0.1.0-beta.1.rc.19 — unpublished candidate
 
 A client that gives up while a recording is being sent no longer leaves the spool file or its open handle behind, and a

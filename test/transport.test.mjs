@@ -444,3 +444,24 @@ test('startup completes sender expansion if the private configuration committed 
   assert.deepEqual(running.store.meta('binding').senders,[sender,secondSender]);
   assert.equal(running.store.status().messages,1);assert.equal(running.store.meta('coverage'),null);
 });
+
+test('an MMS sends each media URL once, binds them to the key, and refuses a URL Twilio could not fetch',async t=>{
+  const {store}=await fixture(t),provider=mock();
+  const transport=new Transport(store,connection,{provider,now:()=>NOW});
+  const media=['https://calls.example.com/media/a.png','https://calls.example.com/media/b.jpg'];
+  const accepted=await transport.send({to:remote,text:'The comps',media,key:'mms:1'});
+  assert.equal(accepted.state,'accepted');assert.deepEqual(provider.sent[0].media,media);
+  assert.equal((await transport.send({to:remote,text:'The comps',media,key:'mms:1'})).providerMessageId,accepted.providerMessageId);
+  await assert.rejects(transport.send({to:remote,text:'The comps',media:[media[0]],key:'mms:1'}),/different payload/);
+  await assert.rejects(transport.send({to:remote,text:'The comps',key:'mms:1'}),/different payload/);
+  for (const bad of [[],['http://calls.example.com/a.png'],['https://user:pw@calls.example.com/a.png'],['not a url'],Array(11).fill(media[0])])
+    assert.throws(()=>sendInput({to:remote,text:'x',media:bad,key:'mms:2'},connection),/media URL/);
+  assert.equal(provider.sent.length,1);
+  // A text without media keeps the payload (and digest) it always had.
+  assert.equal('media' in sendInput({to:remote,text:'x',key:'plain'},connection),false);
+  const seen=[];
+  const http=new Provider(connection,{fetch:async(url,options)=>{seen.push(options);return Response.json({sid:`MM${'a'.repeat(32)}`,account_sid:accountSid,status:'queued'});}});
+  await http.create(sendInput({to:remote,text:'The comps',media,key:'mms:3'},connection));
+  const form=new URLSearchParams(seen[0].body);
+  assert.deepEqual(form.getAll('MediaUrl'),media);assert.equal(form.get('Body'),'The comps');
+});

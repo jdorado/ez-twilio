@@ -24,7 +24,8 @@ Quarantined, unsupported and incomplete coverage are distinct from an empty inbo
 
 A send requires an authorized recipient, selected sender, exact text and stable `--key`. Same-key
 replay reads the operation; changed content is refused. `--preview` creates no
-effect. Exit 5 means uncertain: inspect `operation --key KEY`, keep the original
+effect. `--media HTTPS_URL` (repeatable, up to 10) makes it an MMS: Twilio fetches each public URL
+on acceptance, so keep it reachable; the media is part of the keyed payload. Exit 5 means uncertain: inspect `operation --key KEY`, keep the original
 key, and reconcile before any later send. A provider SID proves acceptance, not
 delivery; polling updates its status. Never create a new key to hide uncertainty.
 

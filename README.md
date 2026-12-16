@@ -62,12 +62,15 @@ ez twilio inbox --after 0 --limit 20
 ez twilio acknowledge --consumer crm --cursor 42 --generation STORE_GENERATION
 ez twilio send --from +15551230001 --to +15551234567 --text 'Authorized test' --key test:1 --preview
 ez twilio send --from +15551230001 --to +15551234567 --text 'Authorized test' --key test:1
+ez twilio send --from +15551230001 --to +15551234567 --text 'The comps' --media https://example.com/m/comps.png --key test:2
 ez twilio operation --key test:1
 ez twilio message get SM00000000000000000000000000000000
 ez twilio status
 ```
 
-Reads and writes print JSON. One send accepts 1–1600 characters. Reusing a key
+Reads and writes print JSON. One send accepts 1–1600 characters and, for an MMS,
+`--media` with a public https URL Twilio fetches on acceptance (repeat it, up to 10;
+Twilio's limit is 5 MB in all). The caller hosts the media. Reusing a key
 with the identical payload reads its receipt; changing the payload, including
 the sending number, is refused.
 A timeout, process death or missing create response leaves the reserved operation

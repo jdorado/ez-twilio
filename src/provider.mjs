@@ -119,8 +119,9 @@ export class Provider {
     }
   }
   async create(payload) {
-    return this.request(`${this.root}/Messages.json`, {From: payload.from, To: payload.to, Body: payload.text,
-      ...(payload.messagingServiceSid ? {MessagingServiceSid: payload.messagingServiceSid} : {})});
+    return this.request(`${this.root}/Messages.json`, [['From', payload.from], ['To', payload.to], ['Body', payload.text],
+      ...(payload.media ?? []).map(url => ['MediaUrl', url]),
+      ...(payload.messagingServiceSid ? [['MessagingServiceSid', payload.messagingServiceSid]] : [])]);
   }
   // One Calls create request with inline TwiML: no webhook and no media. Twilio stops ringing after
   // `Timeout` seconds (status no-answer); a pickup runs <Hangup/>. It adds a buffer of a few seconds

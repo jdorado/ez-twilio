@@ -7,10 +7,11 @@ import {DatabaseSync} from 'node:sqlite';
 import {Store} from './store.mjs';
 import {Transport} from './transport.mjs';
 import {calls, readable, recordingMedia, recordings} from './calls.mjs';
+import {messageMedia} from './media.mjs';
 import {config, integer, key, senders} from './validation.mjs';
 import {fail, publicError} from './errors.mjs';
 
-// A recording reply is built as it is sent: base64 of the spooled file in 192 KiB pieces (a multiple of 3, so the
+// A recording or media reply is built as it is sent: base64 of the spooled file in 192 KiB pieces (a multiple of 3, so the
 // pieces join into one valid string), so the reply never exists in memory whole.
 async function sendMedia(response, media) {
   const {file, ...fields} = media;
@@ -38,7 +39,7 @@ export async function serve(options = {}) {
   catch { writer.close(); throw fail('ALREADY_RUNNING', 'Another plugin service owns this profile'); }
   let store, server;
   try {
-  // Spooled recordings are removed once sent; a crash can leave one, and only the profile's writer clears them.
+  // Spooled recordings and media are removed once sent; a crash can leave one, and only the profile's writer clears them.
   await rm(mediaDirectory, {recursive: true, force: true});
   store = new Store(directory);
   let transport, timer, closed = false, errors = 0, writingBackup = false, initializing = false;
@@ -117,6 +118,7 @@ export async function serve(options = {}) {
     }
     if (command === 'recordings') return recordings(current.provider, current.connection, args);
     if (command === 'recording') return recordingMedia(current.provider, current.connection, args, mediaDirectory);
+    if (command === 'media') return messageMedia(current.provider, current.connection, args, mediaDirectory);
     if (command === 'send') return current.send(args);
     if (command === 'ring') return current.ring(args);
     if (command === 'events-head') return {cursor: store.head(), accountId: current.accountId(), taskProtocol: 'message-v1', persistentWatch: true, releaseEvents: true};

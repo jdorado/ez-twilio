@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-beta.1.rc.21 — unpublished candidate
+
+`media --message MESSAGE_SID` reads what a message carried (MMS): `{message, media:[{sid, messageSid, contentType}]}`,
+and with `--sid MEDIA_SID` one item's bytes as base64 (`{sid, messageSid, contentType, bytes, sha256, data}`, at most
+8 MiB, `MEDIA_TOO_LARGE` above it). Until now an inbound MMS kept only its `mediaCount`, so a consumer could say a
+photo or a forwarded listing had arrived and never show it. Like the call reads it is a bounded, read-only
+pass-through of what Twilio retains: nothing is journaled, and the message must be on a configured number. An
+unsupported media redirect now names the host it refused.
+
 ## 0.1.0-beta.1.rc.20 — unpublished candidate
 
 `send --media URL` attaches an image to a text (MMS): each public https URL (up to 10) goes to Twilio as a

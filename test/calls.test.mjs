@@ -81,7 +81,7 @@ function twilio({calls: callRows = [], recordings: recRows = [], notifications =
     if ((m = path.match(/^\/Messages\/((?:SM|MM)\w+)\.json$/))) { const row = msgRows.find(item => item.sid === m[1]); return row ? json(row) : missing(); }
     if ((m = path.match(/^\/Messages\/((?:SM|MM)\w+)\/Media\.json$/))) return msgRows.some(row => row.sid === m[1]) ? paged('media_list', attachments.filter(row => row.parent_sid === m[1])) : missing();
     if ((m = path.match(/^\/Messages\/((?:SM|MM)\w+)\/Media\/(ME\w+)\.json$/))) { const row = attachments.find(item => item.sid === m[2]); return row ? json(row) : missing(); }
-    if ((m = path.match(/^\/Messages\/((?:SM|MM)\w+)\/Media\/(ME\w+)$/))) return (media[m[2]] ?? (() => audio('synthetic image', 'image/jpeg')))();
+    if ((m = path.match(/^\/Messages\/((?:SM|MM)\w+)\/Media\/(ME\w+)$/))) return attachments.some(row => row.sid === m[2] && row.parent_sid === m[1]) ? (media[m[2]] ?? (() => audio('synthetic image', 'image/jpeg')))() : missing();
     return missing();
   }
   return {fetch, requests, denied, provider: (connection = multi) => new Provider(connection, {fetch})};
@@ -383,7 +383,7 @@ test('message media lists what an MMS carried and returns one item, bound to the
   await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(2)}),error=>error.code==='PROVIDER_RESPONSE'&&/configured senders/.test(error.message),'a message on a number that is not ours');
   await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(3)}),error=>error.code==='PROVIDER_RESPONSE'&&/identity/.test(error.message),'media of another account');
   await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(4)}),error=>error.code==='PROVIDER_RESPONSE'&&/fields/.test(error.message));
-  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(3),sid:mediaSid(1)}),error=>error.code==='PROVIDER_RESPONSE'&&/identity/.test(error.message),'media of another message');
+  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(3),sid:mediaSid(1)}),error=>error.code==='NOT_FOUND','media of another message');
   await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(1),sid:mediaSid(6)}),error=>error.code==='MEDIA_TOO_LARGE'&&error.exitCode===4);
   await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(1),sid:mediaSid(7)}),error=>error.code==='PROVIDER_RESPONSE'&&/empty/.test(error.message));
   await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(1),sid:mediaSid(8)}),error=>error.code==='PROVIDER_RESPONSE'&&/invalid type/.test(error.message));

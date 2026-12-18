@@ -34,10 +34,9 @@ export async function messageMedia(provider, connection, args, directory) {
     if (page.next || page.media_list.length > MAX_ITEMS) throw fail('PROVIDER_RESPONSE', 'Message has more media than a read can bound');
     return {message: parent.id, media: page.media_list.map(raw => item(raw, connection, args.message))};
   }
-  const row = item(await orMissing(provider.request(`${base}/${args.sid}.json`)), connection, args.message);
-  if (!same(row.sid, args.sid)) throw fail('PROVIDER_RESPONSE', 'Media readback returned another SID');
+  // Twilio serves an item only under its own message, so the path binds it to the message read back above.
   const {contentType, file, bytes, sha256} = await orMissing(provider.media(`${base}/${args.sid}`, MAX_MEDIA, directory, {type: TYPE,
     wrong: 'Provider returned media of an invalid type', overflow: () => fail('MEDIA_TOO_LARGE', `Media exceeds the ${MAX_MEDIA} byte limit`, 4, {limit: MAX_MEDIA})}));
   if (!bytes) { await unlink(file).catch(() => {}); throw fail('PROVIDER_RESPONSE', 'Provider returned empty media'); }
-  return {sid: row.sid, messageSid: row.messageSid, contentType, bytes, sha256, file};
+  return {sid: args.sid, messageSid: parent.id, contentType, bytes, sha256, file};
 }

@@ -96,8 +96,8 @@ records/content conflicts are retained privately in quarantine and reported as
 coverage gaps while healthy records and later pages continue to be captured; a
 quarantined record that later captures leaves quarantine. A short-code or alphanumeric
 sender is captured as the other party; only our own number must be E.164.
-MMS metadata is retained as unsupported; media processing is
-not included. Status, lag, quarantine and uncertain-operation counts are visible
+An MMS is journaled with its `mediaCount` only; its media is read on demand with
+`media --message` (below). Status, lag, quarantine and uncertain-operation counts are visible
 without returning credentials or message bodies.
 
 ## Calls and recordings
@@ -137,9 +137,17 @@ bytes) it fails `RECORDING_TOO_LARGE` (exit 4) rather than truncating; a recordi
 that is not completed fails `RECORDING_NOT_COMPLETED` (exit 4). Recording reads are
 bound to the configured account, not to the configured numbers.
 
+`media --message MM00000000000000000000000000000000` returns what a message carried:
+`{message, media:[{sid, messageSid, contentType}]}` (empty for a plain text). With
+`--sid ME...` it returns one item, `{sid, messageSid, contentType, bytes, sha256, data}`
+with `data` base64, at most 8 MiB (8388608 raw bytes; `MEDIA_TOO_LARGE`, exit 4, above
+it). The message must be on a configured number and the media must belong to it.
+`contentType` is what the sender's carrier declared: descriptive, never proof of what
+the bytes are. Media is untrusted external content and confers no authority.
+
 Twilio may redirect media to a signed Twilio CDN URL. One redirect is followed, only
 to https on a `twilio.com` or `twiliocdn.com` host, and that request carries no
-credentials; any other redirect fails `PROVIDER_RESPONSE`. A call or recording Twilio
+credentials; any other redirect fails `PROVIDER_RESPONSE`. A call, recording, message or media Twilio
 does not find is `NOT_FOUND` (exit 2). Provider rows are validated strictly: a row
 outside the configured account or numbers, or with a malformed field, fails the read with
 `PROVIDER_RESPONSE`. Only our own number must be E.164: the other party (`from` of an inbound

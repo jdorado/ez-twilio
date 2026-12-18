@@ -8,6 +8,7 @@ import {request} from 'node:http';
 import {Readable} from 'node:stream';
 import {Provider} from '../src/provider.mjs';
 import {calls, recordings, recordingMedia as spooled} from '../src/calls.mjs';
+import {messageMedia as spooledMedia} from '../src/media.mjs';
 import {serve} from '../src/service.mjs';
 import {main} from '../src/cli.mjs';
 import {config} from '../src/validation.mjs';
@@ -15,6 +16,13 @@ import {config} from '../src/validation.mjs';
 // recordingMedia leaves the audio in a file for the service to stream: read it back as the reply a client gets.
 async function recordingMedia(...args) {
   const {file, ...reply} = await spooled(...args);
+  const data = (await readFile(file)).toString('base64');
+  await rm(file);
+  return {...reply, data};
+}
+async function messageMedia(...args) {
+  const {file, ...reply} = await spooledMedia(...args);
+  if (!file) return reply;
   const data = (await readFile(file)).toString('base64');
   await rm(file);
   return {...reply, data};
@@ -30,6 +38,10 @@ const callRow = (n, at, fields = {}) => ({sid: callSid(n), account_sid: accountS
   parent_call_sid: null, start_time: rfc(at), end_time: rfc(new Date(at).getTime() + 60000), duration: '60', answered_by: null, ...fields});
 const recRow = (n, call, fields = {}) => ({sid: recSid(n), account_sid: accountSid, call_sid: callSid(call), status: 'completed', duration: '42',
   channels: 1, source: 'DialVerb', date_created: rfc('2026-10-24T10:01:00Z'), ...fields});
+const msgSid = n => `MM${String(n).padStart(32, '0')}`, mediaSid = n => `ME${String(n).padStart(32, '0')}`;
+const msgRow = (n, fields = {}) => ({sid: msgSid(n), account_sid: accountSid, from: remote, to: lineA, body: '', direction: 'inbound', status: 'received',
+  num_media: '1', date_created: rfc('2026-10-24T10:00:00Z'), date_sent: rfc('2026-10-24T10:00:00Z'), date_updated: rfc('2026-10-24T10:00:00Z'), error_code: null, ...fields});
+const mediaRow = (n, message, type = 'image/jpeg', fields = {}) => ({sid: mediaSid(n), account_sid: accountSid, parent_sid: msgSid(message), content_type: type, ...fields});
 const audio = (body, type = 'audio/mpeg') => new Response(body, {status: 200, headers: {'content-type': type}});
 const serving = (connection, value) => new Provider(connection, {fetch: async () => Response.json(value)});
 const redirect = location => new Response(null, {status: 302, headers: {location}});
@@ -37,7 +49,7 @@ const redirect = location => new Response(null, {status: 302, headers: {location
 // A synthetic Twilio: lists are newest first, pages are `pageSize` rows. A date filter is its operator as a suffix of the
 // name: `StartTime>` keeps calls from the start of that day, `StartTime<` those before the start of that day; any other spelling
 // (`StartTime>=`) is ignored without an error, as Twilio does.
-function twilio({calls: callRows = [], recordings: recRows = [], notifications = {}, media = {}, external, pageSize = 2} = {}) {
+function twilio({calls: callRows = [], recordings: recRows = [], notifications = {}, media = {}, messages: msgRows = [], attachments = [], external, pageSize = 2} = {}) {
   const requests = [], denied = new Set();
   const json = (value, status = 200) => Response.json(value, {status});
   const missing = () => json({code: 20404, message: 'The requested resource was not found', status: 404}, 404);
@@ -66,6 +78,10 @@ function twilio({calls: callRows = [], recordings: recRows = [], notifications =
     if ((m = path.match(/^\/Calls\/(CA\w+)\/Notifications\.json$/))) return json({notifications: notifications[m[1]] ?? [], next_page_uri: null});
     if ((m = path.match(/^\/Recordings\/(RE\w+)\.json$/))) { const row = recRows.find(item => item.sid === m[1]); return row ? json(row) : missing(); }
     if ((m = path.match(/^\/Recordings\/(RE\w+)\.(mp3|wav)$/))) return (media[m[1]] ?? (() => audio('synthetic audio')))(m[2]);
+    if ((m = path.match(/^\/Messages\/((?:SM|MM)\w+)\.json$/))) { const row = msgRows.find(item => item.sid === m[1]); return row ? json(row) : missing(); }
+    if ((m = path.match(/^\/Messages\/((?:SM|MM)\w+)\/Media\.json$/))) return msgRows.some(row => row.sid === m[1]) ? paged('media_list', attachments.filter(row => row.parent_sid === m[1])) : missing();
+    if ((m = path.match(/^\/Messages\/((?:SM|MM)\w+)\/Media\/(ME\w+)\.json$/))) { const row = attachments.find(item => item.sid === m[2]); return row ? json(row) : missing(); }
+    if ((m = path.match(/^\/Messages\/((?:SM|MM)\w+)\/Media\/(ME\w+)$/))) return attachments.some(row => row.sid === m[2] && row.parent_sid === m[1]) ? (media[m[2]] ?? (() => audio('synthetic image', 'image/jpeg')))() : missing();
     return missing();
   }
   return {fetch, requests, denied, provider: (connection = multi) => new Provider(connection, {fetch})};
@@ -341,4 +357,56 @@ test('a client that disconnects while a recording is sent leaves no spool file',
   });
   for(let i=0;i<100&&(await readdir(join(directory,'media'))).length;i++)await new Promise(resolve=>setTimeout(resolve,50));
   assert.deepEqual(await readdir(join(directory,'media')),[]);
+});
+
+test('message media lists what an MMS carried and returns one item, bound to the account, the message and our numbers',async()=>{
+  const jpeg=Buffer.from([0xff,0xd8,0xff,0xe0,1,2,3]);
+  const sim=twilio({pageSize:20,messages:[msgRow(1,{num_media:'2'}),msgRow(2,{to:'+15551239999'}),msgRow(3),msgRow(4),msgRow(5,{num_media:'0'})],
+    attachments:[mediaRow(1,1),mediaRow(2,1,'Text/X-VCard; charset=utf-8'),mediaRow(3,3,'image/jpeg',{account_sid:`AC${'9'.repeat(32)}`}),mediaRow(4,4,'not a type'),mediaRow(6,1),mediaRow(7,1),mediaRow(8,1)],
+    media:{[mediaSid(1)]:()=>redirect('https://mms.twiliocdn.com/signed/image?Signature=abc'),[mediaSid(2)]:()=>audio('BEGIN:VCARD','text/x-vcard'),
+      [mediaSid(6)]:()=>audio(new Uint8Array(8*1024*1024+1),'image/png'),[mediaSid(7)]:()=>audio('','image/png'),[mediaSid(8)]:()=>audio('x','no type')},
+    external:()=>audio(jpeg,'image/jpeg')});
+  const list=await messageMedia(sim.provider(),multi,{message:msgSid(1)});
+  assert.deepEqual(list.media.slice(0,2),[{sid:mediaSid(1),messageSid:msgSid(1),contentType:'image/jpeg'},{sid:mediaSid(2),messageSid:msgSid(1),contentType:'text/x-vcard'}]);
+  assert.equal(list.message,msgSid(1));
+  assert.deepEqual(await messageMedia(sim.provider(),multi,{message:msgSid(5)}),{message:msgSid(5),media:[]});
+  sim.requests.length=0;
+  const image=await messageMedia(sim.provider(),multi,{message:msgSid(1),sid:mediaSid(1)});
+  assert.deepEqual(image,{sid:mediaSid(1),messageSid:msgSid(1),contentType:'image/jpeg',bytes:jpeg.length,sha256:createHash('sha256').update(jpeg).digest('hex'),data:jpeg.toString('base64')});
+  const fetched=sim.requests.filter(request=>!request.pathname.endsWith('.json'));
+  assert.deepEqual(fetched.map(request=>[request.host,Boolean(request.authorization)]),[['api.twilio.com',true],['mms.twiliocdn.com',false]]);
+  assert.equal(Buffer.from((await messageMedia(sim.provider(),multi,{message:msgSid(1),sid:mediaSid(2)})).data,'base64').toString(),'BEGIN:VCARD');
+  for(const args of [{},{message:'MM1'},{message:msgSid(1),sid:'ME1'},{message:recSid(1)}])
+    await assert.rejects(messageMedia(sim.provider(),multi,args),error=>error.code==='INVALID_INPUT');
+  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(9)}),error=>error.code==='NOT_FOUND');
+  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(1),sid:mediaSid(9)}),error=>error.code==='NOT_FOUND');
+  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(2)}),error=>error.code==='PROVIDER_RESPONSE'&&/configured senders/.test(error.message),'a message on a number that is not ours');
+  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(3)}),error=>error.code==='PROVIDER_RESPONSE'&&/identity/.test(error.message),'media of another account');
+  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(4)}),error=>error.code==='PROVIDER_RESPONSE'&&/fields/.test(error.message));
+  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(3),sid:mediaSid(1)}),error=>error.code==='NOT_FOUND','media of another message');
+  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(1),sid:mediaSid(6)}),error=>error.code==='MEDIA_TOO_LARGE'&&error.exitCode===4);
+  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(1),sid:mediaSid(7)}),error=>error.code==='PROVIDER_RESPONSE'&&/empty/.test(error.message));
+  await assert.rejects(messageMedia(sim.provider(),multi,{message:msgSid(1),sid:mediaSid(8)}),error=>error.code==='PROVIDER_RESPONSE'&&/invalid type/.test(error.message));
+  const away=twilio({messages:[msgRow(1)],attachments:[mediaRow(1,1)],media:{[mediaSid(1)]:()=>redirect('https://attacker.example/image')}});
+  await assert.rejects(messageMedia(away.provider(),multi,{message:msgSid(1),sid:mediaSid(1)}),error=>error.code==='PROVIDER_RESPONSE'&&/redirect/.test(error.message)&&error.details.host==='attacker.example');
+  const many=twilio({messages:[msgRow(1)],attachments:[mediaRow(1,1),mediaRow(2,1),mediaRow(3,1)]});
+  await assert.rejects(messageMedia(many.provider(),multi,{message:msgSid(1)}),error=>error.code==='PROVIDER_RESPONSE'&&/bound/.test(error.message));
+});
+
+test('managed service serves message media over the socket and journals nothing',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'ez-twilio-mms-'));t.after(()=>rm(directory,{recursive:true,force:true}));
+  const sim=twilio({messages:[msgRow(1)],attachments:[mediaRow(1,1,'application/pdf')],media:{[mediaSid(1)]:()=>audio('%PDF-1.7 synthetic','application/pdf')}});
+  const socketPath=join(directory,'service.sock');
+  const running=await serve({directory,socketPath,provider:connection=>new Provider(connection,{fetch:sim.fetch}),now:()=>NOW});t.after(()=>running.close());
+  const cli=(args,stdin)=>main(args,{socketPath,stdin:Readable.from([JSON.stringify(stdin??{})])});
+  await cli(['init'],{accountSid,authToken:'2'.repeat(32),senders:[lineA,lineB],startAt});
+  const help=await cli(['--help']);assert.equal(help.commands.filter(command=>/^media /.test(command)).length,1);
+  const head=running.store.head();
+  assert.deepEqual(await cli(['media','--message',msgSid(1)]),{message:msgSid(1),media:[{sid:mediaSid(1),messageSid:msgSid(1),contentType:'application/pdf'}]});
+  const item=await cli(['media','--message',msgSid(1),'--sid',mediaSid(1)]);
+  assert.equal(item.contentType,'application/pdf');assert.equal(Buffer.from(item.data,'base64').toString(),'%PDF-1.7 synthetic');assert.equal(item.bytes,18);
+  await assert.rejects(cli(['media','--message',msgSid(9)]),error=>error.code==='NOT_FOUND');
+  for(const args of [['media'],['media','--message','x'],['media','--sid',mediaSid(1)],['media','--message',msgSid(1),'--sid','x']])
+    await assert.rejects(cli(args),error=>error.code==='INVALID_INPUT',args.join(' '));
+  assert.equal(running.store.head(),head);assert.deepEqual(await readdir(join(directory,'media')),[]);
 });

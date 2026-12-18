@@ -11,6 +11,8 @@ const ORIGIN = 'https://api.twilio.com';
 const HANGUP = '<Response><Hangup/></Response>';
 const MEDIA_HOST = /\.(?:twilio|twiliocdn)\.com$/;
 const DAY = 86400000;
+const RECORDING = {type: /^audio\/[a-z0-9.+-]{1,64}$/, wrong: 'Provider returned non-audio media',
+  overflow: limit => fail('RECORDING_TOO_LARGE', `Recording exceeds the ${limit} byte limit`, 4, {limit})};
 export class Provider {
   constructor(connection, options = {}) {
     this.connection = connection;
@@ -92,8 +94,9 @@ export class Provider {
   }
   // The audio is written to a file under `directory` as it arrives, with its size and digest: a recording is never
   // held in memory, so a long call costs the service disk, not the memory its container is limited to.
-  async media(path, limit, directory = join(tmpdir(), 'ez-twilio-media')) {
-    // Twilio may redirect recording media to a signed Twilio CDN URL. Allow one hop,
+  // `kind` is what the caller reads: the content type it accepts and its own failures (a recording by default).
+  async media(path, limit, directory = join(tmpdir(), 'ez-twilio-media'), kind = RECORDING) {
+    // Twilio may redirect media to a signed Twilio CDN URL. Allow one hop,
     // only to https on a Twilio host, and send no credentials to it.
     let url = this.resource(path), redirected = false;
     try {
@@ -104,14 +107,14 @@ export class Provider {
           await response.body?.cancel();
           const location = response.headers.get('location');
           const next = location && !redirected && URL.canParse(location, url) ? new URL(location, url) : null;
-          if (!next || next.protocol !== 'https:' || next.username || next.password || next.port || !MEDIA_HOST.test(next.hostname)) throw fail('PROVIDER_RESPONSE', 'Unsupported media redirect');
+          if (!next || next.protocol !== 'https:' || next.username || next.password || next.port || !MEDIA_HOST.test(next.hostname)) throw fail('PROVIDER_RESPONSE', 'Unsupported media redirect', 2, next ? {host: next.hostname.slice(0, 100)} : {});
           url = next; redirected = true;
           continue;
         }
         if (!response.ok) { await response.body?.cancel(); throw httpFailure(response.status); }
         const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-        if (!/^audio\/[a-z0-9.+-]{1,64}$/.test(contentType)) { await response.body?.cancel(); throw fail('PROVIDER_RESPONSE', 'Provider returned non-audio media'); }
-        return {contentType, ...await spoolBytes(response, limit, directory, () => fail('RECORDING_TOO_LARGE', `Recording exceeds the ${limit} byte limit`, 4, {limit}))};
+        if (!kind.type.test(contentType)) { await response.body?.cancel(); throw fail('PROVIDER_RESPONSE', kind.wrong); }
+        return {contentType, ...await spoolBytes(response, limit, directory, () => kind.overflow(limit))};
       }
     } catch (error) {
       if (error?.exitCode) throw error;
